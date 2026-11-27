@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Card Detector</string>
+    <string name="title_main">CARD DETECTOR</string>
+    <string name="intro">Ajusta la región (también puedes moverla sobre otras apps mientras la captura está activa) que contiene el rango y el palo de las cartas. La captura requiere tu autorización en Android.</string>
+    <string name="roi_label">Región: %1$d%%, %2$d%% – %3$d%%, %4$d%%</string>
+    <string name="selector_desc">Selector de región de captura</string>
+    <string name="selector_hint">Arrastra el interior para mover · arrastra una esquina para cambiar el tamaño</string>
+
+    <string name="status_idle">Estado: detenido</string>
+    <string name="status_running">Captura activa · análisis local continuo</string>
+    <string name="status_denied">Permiso de captura no concedido</string>
+    <string name="status_error_opencv">No se pudo cargar OpenCV en este dispositivo</string>
+    <string name="status_error_start">No se pudo iniciar la captura de pantalla</string>
+    <string name="status_blank">Pantalla negra o contenido protegido: no hay nada que analizar</string>
+
+    <string name="btn_start">Iniciar captura y reconocimiento</string>
+    <string name="btn_stop">Detener captura</string>
+
+    <string name="results_title">Resultados</string>
+    <string name="results_waiting">Esperando captura…</string>
+    <string name="results_none">Sin coincidencias en la región</string>
+    <string name="results_summary">Cartas: %1$d · análisis %2$d ms</string>
+
+    <string name="footer">Biblioteca local: 52 cartas (rango + palo). El reconocimiento compara el rango y el palo por separado; encuadra las esquinas de las cartas dentro de la región y evita incluir más pantalla de la necesaria.</string>
+
+    <string name="notif_channel">Captura de pantalla</string>
+    <string name="notif_title">Card Detector activo</string>
+    <string name="notif_text_idle">Analizando la región seleccionada</string>
+    <string name="notif_stop">Detener</string>
+    <string name="overlay_title">Card Detector</string>
+    <string name="overlay_lock">Fijar región: deja pasar los toques a la app de debajo</string>
+    <string name="overlay_unlock">Mover o redimensionar la región</string>
+    <string name="overlay_footer">● En vivo · %1$d cartas · %2$d ms</string>
+    <string name="status_overlay_needed">Concede "Mostrar sobre otras apps" para ver los resultados sobre otras aplicaciones</string>
+</resources>
