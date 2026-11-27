@@ -23,7 +23,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      # ubuntu-latest ya incluye el SDK de Android; solo se aceptan licencias para que AGP descargue lo que falte.
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
@@ -46,7 +48,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      # ubuntu-latest ya incluye el SDK de Android; solo se aceptan licencias para que AGP descargue lo que falte.
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
