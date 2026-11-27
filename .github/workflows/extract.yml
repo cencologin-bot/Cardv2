@@ -14,16 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract ZIP
+      - name: Extract ZIP in root
         run: |
-          mkdir -p archivos
-          unzip -o proyecto.zip -d archivos
+          unzip -o proyecto.zip -d .
 
       - name: Save extracted files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add archivos
-          git commit -m "Extraer archivos ZIP" || exit 0
+          git add -A
+          git commit -m "Extraer archivos en la raiz" || exit 0
           git push
           
