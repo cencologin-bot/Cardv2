@@ -26,6 +26,10 @@ import kotlin.math.roundToInt
  * Las plantillas rank_*.png / suit_*.png de assets/templates se derivan de las 52 cartas de assets/cards con
  * tools/build_templates.py. Los parámetros son idénticos a los de tools/reference_matcher.py.
  *
+ * Seguimiento: las cartas ya encontradas se verifican cada fotograma en una ventana diminuta (milisegundos); la
+ * búsqueda completa solo se repite si una carta desaparece o cambia, si cambia algo fuera de las cartas seguidas, o
+ * cada RESCAN_EVERY fotogramas. Si el fotograma es idéntico al anterior se devuelve el resultado previo al instante.
+ *
  * Hilo: NO es seguro entre hilos. Crear, usar y cerrar desde el mismo hilo (el hilo de trabajo del servicio).
  */
 class CardMatcher(context: Context) : AutoCloseable {
@@ -43,6 +47,18 @@ class CardMatcher(context: Context) : AutoCloseable {
 
     private class Level(val ranks: Map<Char, Mat>, val suits: Map<Char, Mat>)
 
+    /** Carta ya identificada y seguida entre fotogramas (coordenadas de la imagen de búsqueda). */
+    private class Track(
+        val code: String,
+        val level: Int,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int,
+        val rankScore: Double,
+        val suitScore: Double,
+    )
+
     private class Candidate(
         val rank: Char,
         val score: Double,
@@ -57,6 +73,14 @@ class CardMatcher(context: Context) : AutoCloseable {
     private var lockedLevel = -1
     private var framesSinceFullSweep = 0
     private var closed = false
+
+    private var tracks: List<Track> = emptyList()
+    private var previous: Mat? = null
+    private var lastDetections: List<Detection> = emptyList()
+    private var lastCols = 0
+    private var lastRows = 0
+    private var sinceScan = 0
+    private var pendingScan = false
 
     init {
         val baseRanks = RANKS.toList().associateWith { loadGray(context, "templates/rank_$it.png") }
@@ -97,8 +121,82 @@ class CardMatcher(context: Context) : AutoCloseable {
     }
 
     private fun detectIn(search: Mat, factor: Double): List<Detection> {
+        if (search.cols() != lastCols || search.rows() != lastRows) {
+            resetTracking() // región nueva o redimensionada: se olvida todo lo anterior
+            lastCols = search.cols()
+            lastRows = search.rows()
+        }
+
+        var changedOutside = false
+        val prev = previous
+        if (prev != null) {
+            val diff = Mat()
+            val mask = Mat()
+            try {
+                Core.absdiff(search, prev, diff)
+                Imgproc.threshold(diff, mask, DIFF_PIXEL.toDouble(), 255.0, Imgproc.THRESH_BINARY)
+                if (Core.countNonZero(mask) == 0 && !pendingScan && sinceScan < RESCAN_EVERY) {
+                    sinceScan++
+                    storePrevious(search)
+                    return lastDetections // nada cambió: respuesta inmediata
+                }
+                // Los cambios dentro de las cartas seguidas no cuentan como "novedad": ya se verifican aparte.
+                for (t in tracks) {
+                    val pad = max(4, (TRACK_MARGIN * t.h).toInt())
+                    val x0 = max(0, t.x - pad)
+                    val y0 = max(0, t.y - pad)
+                    val x1 = min(mask.cols(), t.x + t.w + pad)
+                    val y1 = min(mask.rows(), t.y + t.h + pad)
+                    if (x1 > x0 && y1 > y0) {
+                        val area = mask.submat(Rect(x0, y0, x1 - x0, y1 - y0))
+                        area.setTo(Scalar(0.0))
+                        area.release()
+                    }
+                }
+                val limit = max(MIN_CHANGED_PIXELS, (MIN_CHANGED_FRACTION * search.cols() * search.rows()).toInt())
+                changedOutside = Core.countNonZero(mask) >= limit
+            } finally {
+                diff.release()
+                mask.release()
+            }
+            if (changedOutside) pendingScan = true
+        }
+
+        var needScan = prev == null || tracks.isEmpty()
+        val verified = ArrayList<Track>()
+        if (!needScan) {
+            for (t in tracks) {
+                val v = verify(search, t)
+                if (v == null) {
+                    needScan = true
+                    break
+                }
+                verified += v
+            }
+        }
+        if (!needScan && ((pendingScan && sinceScan >= SCAN_GAP) || sinceScan >= RESCAN_EVERY)) needScan = true
+
+        if (needScan) {
+            tracks = scan(search)
+            sinceScan = 0
+            pendingScan = false
+        } else {
+            tracks = verified
+            sinceScan++
+        }
+
+        val result = tracks
+            .map { Detection(it.code, it.rankScore, it.suitScore, (it.x / factor).toInt(), (it.y / factor).toInt()) }
+            .sortedWith(compareBy({ it.x }, { it.y }))
+        lastDetections = result
+        storePrevious(search)
+        return result
+    }
+
+    /** Búsqueda completa (o por niveles vecinos si ya hay escala conocida) de rango + palo. */
+    private fun scan(search: Mat): List<Track> {
         // Una vez localizadas cartas, la escala en pantalla no cambia: solo se prueban niveles vecinos
-        // (3 de 12, ~2.7x más rápido). Cada FULL_SWEEP_EVERY frames o sin detecciones, barrido completo.
+        // (3 de 12, ~2.7x más rápido). Cada FULL_SWEEP_EVERY búsquedas o sin detecciones, barrido completo.
         val full = lockedLevel < 0 || framesSinceFullSweep >= FULL_SWEEP_EVERY
         val levelRange = if (full) {
             levels.indices
@@ -115,20 +213,61 @@ class CardMatcher(context: Context) : AutoCloseable {
             }
         }
 
-        val detections = ArrayList<Pair<Detection, Int>>()
+        val found = ArrayList<Track>()
         for (c in suppressDuplicates(candidates)) {
-            val suit = matchSuit(search, c) ?: continue
-            detections += Detection(
-                code = "${c.rank}${suit.first}",
-                rankScore = c.score,
-                suitScore = suit.second,
-                x = (c.x / factor).toInt(),
-                y = (c.y / factor).toInt(),
-            ) to c.level
+            val suit = matchSuit(search, c.x, c.y, c.w, c.h, c.level) ?: continue
+            found += Track("${c.rank}${suit.first}", c.level, c.x, c.y, c.w, c.h, c.score, suit.second)
         }
+        lockedLevel = found.maxByOrNull { min(it.rankScore, it.suitScore) }?.level ?: -1
+        return found
+    }
 
-        lockedLevel = detections.maxByOrNull { it.first.score }?.second ?: -1
-        return detections.map { it.first }.sortedWith(compareBy({ it.x }, { it.y }))
+    /** Comprueba en una ventana pequeña que la carta seguida sigue ahí (mismo rango y mismo palo). */
+    private fun verify(search: Mat, t: Track): Track? {
+        val tpl = levels[t.level].ranks[t.code[0]] ?: return null
+        val m = max(4, (TRACK_MARGIN * t.h).toInt())
+        val x0 = max(0, t.x - m)
+        val y0 = max(0, t.y - m)
+        val x1 = min(search.cols(), t.x + t.w + m)
+        val y1 = min(search.rows(), t.y + t.h + m)
+        if (x1 - x0 < tpl.cols() || y1 - y0 < tpl.rows()) return null
+
+        val window = search.submat(Rect(x0, y0, x1 - x0, y1 - y0))
+        val result = Mat()
+        var rankScore = 0.0
+        var nx = 0
+        var ny = 0
+        try {
+            Imgproc.matchTemplate(window, tpl, result, Imgproc.TM_CCOEFF_NORMED)
+            Core.patchNaNs(result, 0.0)
+            val mm = Core.minMaxLoc(result)
+            if (!mm.maxVal.isFinite() || mm.maxVal < RANK_THRESHOLD) return null
+            rankScore = min(mm.maxVal, 1.0)
+            nx = x0 + mm.maxLoc.x.toInt()
+            ny = y0 + mm.maxLoc.y.toInt()
+        } finally {
+            result.release()
+            window.release()
+        }
+        val suit = matchSuit(search, nx, ny, t.w, t.h, t.level) ?: return null
+        if (suit.first != t.code[1]) return null // la carta cambió de palo: se pierde la pista
+        return Track(t.code, t.level, nx, ny, t.w, t.h, rankScore, suit.second)
+    }
+
+    private fun storePrevious(search: Mat) {
+        previous?.release()
+        previous = search.clone()
+    }
+
+    private fun resetTracking() {
+        tracks = emptyList()
+        previous?.release()
+        previous = null
+        lastDetections = emptyList()
+        sinceScan = 0
+        pendingScan = false
+        lockedLevel = -1
+        framesSinceFullSweep = 0
     }
 
     /** Añade a [out] hasta MAX_PEAKS_PER_RANK picos de [tpl] por encima del umbral de rango. */
@@ -174,19 +313,19 @@ class CardMatcher(context: Context) : AutoCloseable {
         return kept
     }
 
-    /** Busca el palo bajo el rango [c]. Devuelve (letra del palo, puntuación) o null si ninguno supera el umbral. */
-    private fun matchSuit(search: Mat, c: Candidate): Pair<Char, Double>? {
-        val x0 = max(0, (c.x - 0.6 * c.w).toInt())
-        val x1 = min(search.cols(), (c.x + 1.6 * c.w).toInt())
-        val y0 = max(0, (c.y + 0.6 * c.h).toInt())
-        val y1 = min(search.rows(), (c.y + 2.6 * c.h).toInt())
+    /** Busca el palo bajo un rango en (x, y, w, h). Devuelve (letra del palo, puntuación) o null si ninguno supera el umbral. */
+    private fun matchSuit(search: Mat, x: Int, y: Int, w: Int, h: Int, level: Int): Pair<Char, Double>? {
+        val x0 = max(0, (x - 0.6 * w).toInt())
+        val x1 = min(search.cols(), (x + 1.6 * w).toInt())
+        val y0 = max(0, (y + 0.6 * h).toInt())
+        val y1 = min(search.rows(), (y + 2.6 * h).toInt())
         if (x1 - x0 < 4 || y1 - y0 < 4) return null
 
         val window = search.submat(Rect(x0, y0, x1 - x0, y1 - y0))
         try {
             var bestSuit = ' '
             var bestScore = -1.0
-            for ((suit, tpl) in levels[c.level].suits) {
+            for ((suit, tpl) in levels[level].suits) {
                 if (tpl.cols() > window.cols() || tpl.rows() > window.rows()) continue
                 val result = Mat()
                 try {
@@ -210,6 +349,8 @@ class CardMatcher(context: Context) : AutoCloseable {
     override fun close() {
         if (closed) return
         closed = true
+        previous?.release()
+        previous = null
         for (level in levels) {
             level.ranks.values.forEach { it.release() }
             level.suits.values.forEach { it.release() }
@@ -235,6 +376,14 @@ class CardMatcher(context: Context) : AutoCloseable {
         const val MAX_SEARCH_SIDE = 720
 
         const val FULL_SWEEP_EVERY = 10
+
+        // Seguimiento (idénticos a tools/reference_matcher.py)
+        const val DIFF_PIXEL = 32
+        const val MIN_CHANGED_FRACTION = 0.002
+        const val MIN_CHANGED_PIXELS = 40
+        const val TRACK_MARGIN = 0.35
+        const val SCAN_GAP = 2
+        const val RESCAN_EVERY = 12
 
         fun loadGray(context: Context, path: String): Mat {
             val bitmap = context.assets.open(path).use { BitmapFactory.decodeStream(it) }
