@@ -1,4 +1,4 @@
-# Card Detector Android — 0.3.2
+# Card Detector Android — 0.4.0
 
 App Android nativa (Kotlin + OpenCV + MediaProjection) que reconoce **rango y palo** de cartas en una región de la
 pantalla que tú autorizas y eliges. Todo el procesamiento es local.
@@ -34,6 +34,16 @@ pantalla que tú autorizas y eliges. Todo el procesamiento es local.
 proporción real de la pantalla, 4 esquinas redimensionables, no bloquea el scroll, textos en `strings.xml`, icono.
 
 **Proyecto**: `versionName` coherente, CI con pruebas unitarias, `.gitignore`.
+
+## Respuesta en tiempo real (0.4.0)
+Antes cada fotograma repetía la búsqueda completa (≈340 ms en el equipo de pruebas). Ahora:
+- **Seguimiento:** las cartas encontradas se verifican en una ventana diminuta cada fotograma; la búsqueda completa solo
+  se repite si una carta desaparece o cambia, si cambia algo fuera de las cartas, o cada 12 fotogramas.
+- **Fotograma idéntico → resultado inmediato**, sin análisis.
+- Ritmo de análisis de ~5 a ~16 FPS (intervalo mínimo 60 ms).
+- Simulación (`python3 tools/tracking_benchmark.py`): 12 ms/fotograma de media (41 ms con una animación ajena en
+  pantalla) frente a ≈340 ms, 0 fotogramas de retraso al aparecer/cambiar/desaparecer una carta y 144/144 aciertos
+  estables; la precisión de reconocimiento no cambia (251/252). Tiempos medidos en un PC: en el móvil serán mayores.
 
 ## Versiones (verificadas en noviembre de 2026)
 Android Gradle Plugin 9.5.0 (Kotlin integrado) · Gradle 9.6.0 · JDK 17 · compileSdk 37 / targetSdk 36 / minSdk 26 ·
