@@ -301,7 +301,7 @@ class ScreenCaptureService : Service() {
     }
 
     /**
-     * Limita el análisis a ~5 FPS SIN perder el último fotograma: si llega uno antes de tiempo se guarda y se procesa
+     * Limita el análisis a ~16 FPS SIN perder el último fotograma: si llega uno antes de tiempo se guarda y se procesa
      * cuando toca. (Antes se descartaba, y si la pantalla quedaba quieta el resultado final nunca se calculaba.)
      */
     private fun scheduleProcessing() {
@@ -442,7 +442,7 @@ class ScreenCaptureService : Service() {
 
         private const val CHANNEL_ID = "card_detector_capture_min"
         private const val NOTIFICATION_ID = 701
-        private const val MIN_FRAME_INTERVAL_MS = 200L
+        private const val MIN_FRAME_INTERVAL_MS = 60L
         private const val MAX_CAPTURE_SIDE = 2048
         private const val BLANK_FRAME_MAX_LEVEL = 8.0
     }
