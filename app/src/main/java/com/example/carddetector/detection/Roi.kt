@@ -14,9 +14,11 @@ object Roi {
 
     val DEFAULT: FloatArray get() = floatArrayOf(0.12f, 0.18f, 0.88f, 0.82f)
 
-    /** Devuelve siempre una región válida: 4 valores finitos, dentro de 0..1 y con tamaño >= [MIN_SIZE]. */
-    fun sanitize(raw: FloatArray?): FloatArray {
-        if (raw == null || raw.size != 4 || raw.any { it.isNaN() || it.isInfinite() }) return DEFAULT
+    /** Devuelve siempre una región válida ([fallback] si la entrada no sirve): 4 valores finitos, dentro de 0..1 y con tamaño >= [MIN_SIZE]. */
+    fun sanitize(raw: FloatArray?, fallback: FloatArray = DEFAULT): FloatArray {
+        if (raw == null || raw.size != 4 || raw.any { it.isNaN() || it.isInfinite() }) {
+            return if (fallback.size == 4 && fallback.none { it.isNaN() || it.isInfinite() }) fallback.copyOf() else DEFAULT
+        }
         val left = raw[0].coerceIn(0f, 1f - MIN_SIZE)
         val top = raw[1].coerceIn(0f, 1f - MIN_SIZE)
         // min(.., 1f): evita que el redondeo de Float deje el límite inferior por encima de 1 (coerceIn lanzaría excepción).
