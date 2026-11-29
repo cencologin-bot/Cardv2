@@ -1,32 +1,35 @@
 package com.example.carddetector.capture
 
 import android.content.Context
+import com.example.carddetector.detection.Region
 import com.example.carddetector.detection.Roi
 
-/** Persistencia de la región (la comparten la pantalla principal y la capa flotante). */
+/** Persistencia de las regiones (las comparten la pantalla principal y los marcos flotantes). */
 object RoiPrefs {
     private const val PREFS = "card_detector"
-    private const val KEY_LEFT = "roi_left"
-    private const val KEY_TOP = "roi_top"
-    private const val KEY_RIGHT = "roi_right"
-    private const val KEY_BOTTOM = "roi_bottom"
 
-    fun load(context: Context): FloatArray {
+    // La mano conserva las claves de versiones anteriores ("roi_*") para no perder la región ya guardada.
+    private fun prefix(region: Region) = if (region == Region.HAND) "roi" else "table"
+
+    fun load(context: Context, region: Region): FloatArray {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val d = Roi.DEFAULT
+        val d = region.defaultRoi
+        val k = prefix(region)
         return Roi.sanitize(
             floatArrayOf(
-                p.getFloat(KEY_LEFT, d[0]), p.getFloat(KEY_TOP, d[1]),
-                p.getFloat(KEY_RIGHT, d[2]), p.getFloat(KEY_BOTTOM, d[3]),
+                p.getFloat("${k}_left", d[0]), p.getFloat("${k}_top", d[1]),
+                p.getFloat("${k}_right", d[2]), p.getFloat("${k}_bottom", d[3]),
             ),
+            d,
         )
     }
 
-    fun save(context: Context, roi: FloatArray) {
-        val r = Roi.sanitize(roi)
+    fun save(context: Context, region: Region, roi: FloatArray) {
+        val r = Roi.sanitize(roi, region.defaultRoi)
+        val k = prefix(region)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putFloat(KEY_LEFT, r[0]).putFloat(KEY_TOP, r[1])
-            .putFloat(KEY_RIGHT, r[2]).putFloat(KEY_BOTTOM, r[3])
+            .putFloat("${k}_left", r[0]).putFloat("${k}_top", r[1])
+            .putFloat("${k}_right", r[2]).putFloat("${k}_bottom", r[3])
             .apply()
     }
 }

@@ -17,15 +17,16 @@ import android.widget.TextView
 import com.example.carddetector.R
 import com.example.carddetector.detection.CardLabels
 import com.example.carddetector.detection.CardMatcher
+import com.example.carddetector.detection.Region
 import kotlin.math.roundToInt
 
 /**
- * Capa flotante sobre otras apps (TYPE_APPLICATION_OVERLAY) que muestra los resultados en tiempo real.
- * Requiere el permiso "Mostrar sobre otras apps". Se arrastra desde la cabecera y se cierra con la X
- * (que detiene la captura). Todas las operaciones de vistas se ejecutan en el hilo principal.
+ * Panel flotante sobre otras apps con los resultados en tiempo real de las dos zonas: MANO y MESA.
+ * Requiere el permiso "Mostrar sobre otras apps". Se arrastra desde la cabecera; 🔓/🔒 fija los marcos de las
+ * regiones y la X detiene la captura. Todas las operaciones de vistas se ejecutan en el hilo principal.
  *
- * Nota: la capa también aparece en la captura; por eso su posición inicial queda arriba a la izquierda,
- * fuera de la región por defecto. Si la arrastras dentro de la región, sus textos entrarán en el análisis.
+ * Nota: el panel también aparece en la captura; su posición inicial queda arriba a la izquierda, fuera de las
+ * regiones por defecto. Si lo arrastras dentro de una región, sus textos entrarán en el análisis.
  */
 class OverlayPanel(
     private val context: Context,
@@ -33,18 +34,22 @@ class OverlayPanel(
     private val onLockChanged: (Boolean) -> Unit,
 ) {
 
+    private class Section(val title: TextView, val cards: TextView, val region: TextView)
+
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val density = context.resources.displayMetrics.density
     private var root: LinearLayout? = null
-    private var body: TextView? = null
     private var footer: TextView? = null
-    private var regionLine: TextView? = null
+    private val sections = HashMap<Region, Section>()
     private var locked = false
 
     private fun dp(v: Int) = (v * density).roundToInt()
 
-    /** Devuelve false si falta el permiso o el sistema rechaza la ventana (la captura sigue sin capa). */
+    private fun regionName(region: Region) =
+        context.getString(if (region == Region.HAND) R.string.region_hand else R.string.region_table)
+
+    /** Devuelve false si falta el permiso o el sistema rechaza la ventana (la captura sigue sin panel). */
     fun show(): Boolean {
         if (root != null) return true
         if (!Settings.canDrawOverlays(context)) return false
@@ -65,7 +70,7 @@ class OverlayPanel(
             root = view
             true
         } catch (e: Exception) {
-            Log.e(TAG, "No se pudo mostrar la capa", e)
+            Log.e(TAG, "No se pudo mostrar el panel", e)
             false
         }
     }
@@ -73,17 +78,9 @@ class OverlayPanel(
     private fun buildView(params: WindowManager.LayoutParams): LinearLayout {
         val title = TextView(context).apply {
             text = context.getString(R.string.overlay_title)
-            setTextColor(0xFF86EFAC.toInt())
+            setTextColor(0xFFE2E8F0.toInt())
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-        }
-        val close = TextView(context).apply {
-            text = "✕"
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            setPadding(dp(14), 0, 0, 0)
-            contentDescription = context.getString(R.string.notif_stop)
-            setOnClickListener { onStop() }
         }
         val lock = TextView(context).apply {
             text = "🔓"
@@ -96,6 +93,14 @@ class OverlayPanel(
                 contentDescription = context.getString(if (locked) R.string.overlay_unlock else R.string.overlay_lock)
                 onLockChanged(locked)
             }
+        }
+        val close = TextView(context).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setPadding(dp(14), 0, 0, 0)
+            contentDescription = context.getString(R.string.notif_stop)
+            setOnClickListener { onStop() }
         }
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -122,55 +127,78 @@ class OverlayPanel(
             }
             true
         }
-        body = TextView(context).apply {
-            text = context.getString(R.string.results_waiting)
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding(0, dp(4), 0, dp(2))
-        }
-        footer = TextView(context).apply {
-            setTextColor(0xFF94A3B8.toInt())
-            textSize = 11f
-        }
-        regionLine = TextView(context).apply {
-            setTextColor(0xFF86EFAC.toInt())
-            textSize = 11f
-        }
-        return LinearLayout(context).apply {
+
+        val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            minimumWidth = dp(132)
+            minimumWidth = dp(150)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
                 setColor(0xE6101827.toInt())
                 cornerRadius = 14f * density
-                setStroke(dp(1), 0x6622C55E)
+                setStroke(dp(1), 0x6694A3B8)
             }
             addView(header)
-            addView(body)
-            addView(footer)
-            addView(regionLine)
         }
+        for (region in Region.values()) {
+            val sectionTitle = TextView(context).apply {
+                setTextColor(region.colorArgb)
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(0, dp(6), 0, 0)
+                text = context.getString(R.string.overlay_section, regionName(region), 0, region.maxCards)
+            }
+            val cards = TextView(context).apply {
+                text = context.getString(R.string.results_waiting)
+                setTextColor(Color.WHITE)
+                textSize = 18f
+            }
+            val regionLine = TextView(context).apply {
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 10f
+            }
+            sections[region] = Section(sectionTitle, cards, regionLine)
+            container.addView(sectionTitle)
+            container.addView(cards)
+            container.addView(regionLine)
+        }
+        footer = TextView(context).apply {
+            setTextColor(0xFF94A3B8.toInt())
+            textSize = 11f
+            setPadding(0, dp(6), 0, 0)
+        }
+        container.addView(footer)
+        return container
     }
 
     /** Actualiza los datos en tiempo real (puede llamarse desde cualquier hilo). */
-    fun render(detections: List<CardMatcher.Detection>, analysisMs: Long, blank: Boolean) {
+    fun render(
+        hand: List<CardMatcher.Detection>,
+        table: List<CardMatcher.Detection>,
+        handMs: Long,
+        tableMs: Long,
+        blank: Boolean,
+    ) {
         main.post {
-            val b = body ?: return@post
-            b.text = when {
-                blank -> context.getString(R.string.status_blank)
-                detections.isEmpty() -> context.getString(R.string.results_none)
-                else -> detections.joinToString("\n") { "${CardLabels.pretty(it.code)}  ${(it.score * 100).toInt()}%" }
+            if (root == null) return@post
+            for ((region, list) in listOf(Region.HAND to hand, Region.TABLE to table)) {
+                val section = sections[region] ?: continue
+                section.title.text = context.getString(R.string.overlay_section, regionName(region), list.size, region.maxCards)
+                section.cards.text = when {
+                    blank -> context.getString(R.string.status_blank)
+                    list.isEmpty() -> context.getString(R.string.overlay_empty)
+                    else -> list.joinToString("  ") { CardLabels.pretty(it.code) }
+                }
             }
-            footer?.text = context.getString(R.string.overlay_footer, detections.size, analysisMs)
+            footer?.text = context.getString(R.string.overlay_footer, handMs, tableMs)
         }
     }
 
     /** Región actual en tiempo real (se actualiza mientras se mueve el marco). */
-    fun setRegion(r: FloatArray) {
+    fun setRegion(region: Region, r: FloatArray) {
         main.post {
             if (r.size != 4) return@post
-            regionLine?.text = context.getString(
-                R.string.roi_label,
+            sections[region]?.region?.text = context.getString(
+                if (region == Region.HAND) R.string.roi_label_hand else R.string.roi_label_table,
                 (r[0] * 100).roundToInt(), (r[1] * 100).roundToInt(),
                 (r[2] * 100).roundToInt(), (r[3] * 100).roundToInt(),
             )
@@ -182,9 +210,8 @@ class OverlayPanel(
         val view = root ?: return
         runCatching { windowManager.removeViewImmediate(view) }
         root = null
-        body = null
         footer = null
-        regionLine = null
+        sections.clear()
     }
 
     private companion object {

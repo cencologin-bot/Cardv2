@@ -18,7 +18,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Marco de la región dibujado SIEMPRE sobre la pantalla (encima de otras apps).
+ * Marco de una región (mano o mesa), con su etiqueta y color, dibujado SIEMPRE sobre la pantalla (encima de otras apps).
  *
  * La ventana mide exactamente la región más un margen: fuera de ella los toques llegan a la app de debajo.
  * Desbloqueada: arrastrar el interior mueve el marco y arrastrar una esquina lo redimensiona; cada cambio se
@@ -30,6 +30,8 @@ import kotlin.math.roundToInt
  */
 class RoiOverlay(
     private val context: Context,
+    private val label: String,
+    private val color: Int,
     initial: FloatArray,
     private val onChanged: (FloatArray) -> Unit,
     private val onCommitted: (FloatArray) -> Unit,
@@ -40,6 +42,7 @@ class RoiOverlay(
     private val handleRadius = 9f * density
     private val slop = 28f * density
     private val strokeWidth = 2f * density
+    private val dimColor = (color and 0x00FFFFFF) or 0xAA000000.toInt()
 
     private var frame: FrameView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -159,9 +162,15 @@ class RoiOverlay(
             val half = strokeWidth / 2f
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = strokeWidth
-            paint.color = if (locked) 0xAA22C55E.toInt() else 0xFF22C55E.toInt()
+            paint.color = if (locked) dimColor else color
             // Trazo por fuera: su borde interior coincide con el límite de la región analizada.
             canvas.drawRect(pad - half, pad - half, pad + w + half, pad + h + half, paint)
+            // Etiqueta en el margen superior, fuera de la región analizada.
+            paint.style = Paint.Style.FILL
+            paint.textSize = 11f * density
+            paint.isFakeBoldText = true
+            canvas.drawText(label, pad.toFloat(), pad - strokeWidth - 3f * density, paint)
+            paint.isFakeBoldText = false
             if (!locked) {
                 paint.style = Paint.Style.FILL
                 val o = handleRadius * 0.6f

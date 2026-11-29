@@ -27,6 +27,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import com.example.carddetector.R
 import com.example.carddetector.detection.CardMatcher
+import com.example.carddetector.detection.Region
 import com.example.carddetector.detection.Roi
 import com.example.carddetector.ui.MainActivity
 import org.opencv.android.OpenCVLoader
@@ -54,11 +55,12 @@ class ScreenCaptureService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
-    private var matcher: CardMatcher? = null
+    private val matchers = HashMap<Region, CardMatcher>() // solo se usa en el hilo de trabajo
     private var thread: HandlerThread? = null
     private var worker: Handler? = null
 
-    @Volatile private var roi: FloatArray = Roi.DEFAULT
+    @Volatile private var handRoi: FloatArray = Region.HAND.defaultRoi
+    @Volatile private var tableRoi: FloatArray = Region.TABLE.defaultRoi
     @Volatile private var released = false
 
     // Solo se tocan desde el hilo de trabajo.
@@ -68,7 +70,7 @@ class ScreenCaptureService : Service() {
     private var captureWidth = 0
     private var captureHeight = 0
     @Volatile private var overlay: OverlayPanel? = null
-    private var roiOverlay: RoiOverlay? = null
+    private val frames = HashMap<Region, RoiOverlay>() // marcos flotantes (hilo principal)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,9 +81,9 @@ class ScreenCaptureService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_SET_ROI -> {
-                roi = Roi.sanitize(intent?.getFloatArrayExtra(EXTRA_ROI))
-                roiOverlay?.setRegion(roi)
-                overlay?.setRegion(roi)
+                // Cada región se actualiza solo si el intent la trae; se aplica al instante.
+                intent?.getFloatArrayExtra(EXTRA_ROI_HAND)?.let { applyRoi(Region.HAND, it) }
+                intent?.getFloatArrayExtra(EXTRA_ROI_TABLE)?.let { applyRoi(Region.TABLE, it) }
                 // Si el sistema recreó el servicio sin captura activa, no tiene sentido mantenerlo vivo.
                 if (projection == null) stopSelf()
                 return START_NOT_STICKY
@@ -99,6 +101,20 @@ class ScreenCaptureService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private fun currentRoi(region: Region): FloatArray = if (region == Region.HAND) handRoi else tableRoi
+
+    private fun setCurrentRoi(region: Region, value: FloatArray) {
+        if (region == Region.HAND) handRoi = value else tableRoi = value
+    }
+
+    /** Aplica una región recibida desde fuera: análisis, marco flotante y panel. */
+    private fun applyRoi(region: Region, raw: FloatArray) {
+        val r = Roi.sanitize(raw, region.defaultRoi)
+        setCurrentRoi(region, r)
+        frames[region]?.setRegion(r)
+        overlay?.setRegion(region, r)
     }
 
     // ---------------------------------------------------------------- primer plano / notificación
@@ -159,7 +175,8 @@ class ScreenCaptureService : Service() {
             CaptureState.reset(CaptureState.Status.ERROR_OPENCV)
             return false
         }
-        roi = Roi.sanitize(intent?.getFloatArrayExtra(EXTRA_ROI))
+        handRoi = Roi.sanitize(intent?.getFloatArrayExtra(EXTRA_ROI_HAND), Region.HAND.defaultRoi)
+        tableRoi = Roi.sanitize(intent?.getFloatArrayExtra(EXTRA_ROI_TABLE), Region.TABLE.defaultRoi)
         released = false
 
         return try {
@@ -168,12 +185,13 @@ class ScreenCaptureService : Service() {
             val handler = Handler(handlerThread.looper)
             worker = handler
 
-            // El matcher se crea y se usa solo en el hilo de trabajo; se espera aquí para detectar errores de carga.
+            // Un reconocedor por región (cada uno con su propio seguimiento), creados y usados solo en el hilo de trabajo;
+            // se espera aquí para detectar errores de carga.
             val ready = CountDownLatch(1)
             var initError: Throwable? = null
             handler.post {
                 try {
-                    matcher = CardMatcher(applicationContext)
+                    for (region in Region.values()) matchers[region] = CardMatcher(applicationContext)
                 } catch (t: Throwable) {
                     initError = t
                 } finally {
@@ -182,7 +200,7 @@ class ScreenCaptureService : Service() {
             }
             ready.await(10, TimeUnit.SECONDS)
             val error = initError
-            if (error != null || matcher == null) throw IllegalStateException("Plantillas no cargadas", error)
+            if (error != null || matchers.size != Region.values().size) throw IllegalStateException("Plantillas no cargadas", error)
 
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val mp = manager.getMediaProjection(resultCode, data)
@@ -213,22 +231,30 @@ class ScreenCaptureService : Service() {
                 handler,
             )
             CaptureState.reset(CaptureState.Status.RUNNING)
-            // Capa flotante con los datos en tiempo real; si falta el permiso la captura sigue sin capa.
-            overlay = OverlayPanel(this, onStop = { stopSelf() }, onLockChanged = { roiOverlay?.setLocked(it) })
-                .also {
-                    it.show()
-                    it.setRegion(roi)
-                }
-            // Marco de la región siempre visible: cada cambio se aplica al instante al análisis.
-            roiOverlay = RoiOverlay(
+            // Panel flotante con los datos en tiempo real; si falta el permiso la captura sigue sin panel.
+            overlay = OverlayPanel(
                 this,
-                roi,
-                onChanged = { r ->
-                    roi = r
-                    overlay?.setRegion(r)
-                },
-                onCommitted = { RoiPrefs.save(applicationContext, it) },
-            ).also { it.show() }
+                onStop = { stopSelf() },
+                onLockChanged = { locked -> frames.values.forEach { it.setLocked(locked) } },
+            ).also {
+                it.show()
+                Region.values().forEach { region -> it.setRegion(region, currentRoi(region)) }
+            }
+            // Un marco por región, siempre visible: cada cambio se aplica al instante al análisis.
+            for (region in Region.values()) {
+                val label = getString(if (region == Region.HAND) R.string.region_hand else R.string.region_table)
+                frames[region] = RoiOverlay(
+                    this,
+                    label.uppercase(),
+                    region.colorArgb,
+                    currentRoi(region),
+                    onChanged = { r ->
+                        setCurrentRoi(region, r)
+                        overlay?.setRegion(region, r)
+                    },
+                    onCommitted = { RoiPrefs.save(applicationContext, region, it) },
+                ).also { it.show() }
+            }
             true
         } catch (t: Throwable) {
             Log.e(TAG, "No se pudo iniciar la captura", t)
@@ -259,7 +285,7 @@ class ScreenCaptureService : Service() {
     /** Rotación o plegado: se redimensiona el VirtualDisplay y se cambia de ImageReader (en el hilo de trabajo). */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        roiOverlay?.relayout()
+        frames.values.forEach { it.relayout() }
         worker?.post {
             if (released) return@post
             val display = virtualDisplay ?: return@post
@@ -329,20 +355,39 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private class RegionResult(val detections: List<CardMatcher.Detection>, val ms: Long, val blank: Boolean)
+
     private fun analyze(image: Image) {
-        val currentMatcher = matcher ?: return
         val plane = image.planes.firstOrNull() ?: return
         if (plane.pixelStride != 4) return
 
-        val rect = Roi.toPixels(roi, image.width, image.height)
+        val hand = analyzeRegion(image, plane.buffer, plane.rowStride, Region.HAND) ?: return
+        val table = analyzeRegion(image, plane.buffer, plane.rowStride, Region.TABLE) ?: return
+        val blank = hand.blank && table.blank
+
+        CaptureState.update {
+            it.copy(
+                status = if (blank) CaptureState.Status.BLANK_FRAME else CaptureState.Status.RUNNING,
+                hand = hand.detections,
+                table = table.detections,
+                handMs = hand.ms,
+                tableMs = table.ms,
+                framesAnalyzed = it.framesAnalyzed + 1,
+            )
+        }
+        overlay?.render(hand.detections, table.detections, hand.ms, table.ms, blank)
+    }
+
+    /** Recorta y analiza una región. Cada región tiene su propio reconocedor y, por tanto, su propio seguimiento. */
+    private fun analyzeRegion(image: Image, buffer: java.nio.ByteBuffer, rowStride: Int, region: Region): RegionResult? {
+        val matcher = matchers[region] ?: return null
+        val rect = Roi.toPixels(currentRoi(region), image.width, image.height)
         val x = rect[0]
         val y = rect[1]
         val w = rect[2]
         val h = rect[3]
 
-        // Se copian solo las filas del ROI (respetando rowStride); evita convertir la pantalla completa a Bitmap.
-        val buffer = plane.buffer
-        val rowStride = plane.rowStride
+        // Se copian solo las filas de la región (respetando rowStride); evita convertir la pantalla completa a Bitmap.
         val bytes = ByteArray(w * h * 4)
         for (row in 0 until h) {
             buffer.position((y + row) * rowStride + x * 4)
@@ -356,23 +401,18 @@ class ScreenCaptureService : Service() {
             rgba.put(0, 0, bytes)
             Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
             val blank = Core.minMaxLoc(gray).maxVal < BLANK_FRAME_MAX_LEVEL
-            val detections = if (blank) emptyList() else currentMatcher.detect(gray)
-            val elapsed = SystemClock.elapsedRealtime() - started
-
-            CaptureState.update {
-                it.copy(
-                    status = if (blank) CaptureState.Status.BLANK_FRAME else CaptureState.Status.RUNNING,
-                    detections = detections,
-                    analysisMs = elapsed,
-                    framesAnalyzed = it.framesAnalyzed + 1,
-                )
-            }
-            overlay?.render(detections, elapsed, blank)
+            val found = if (blank) emptyList() else limit(matcher.detect(gray), region.maxCards)
+            return RegionResult(found, SystemClock.elapsedRealtime() - started, blank)
         } finally {
             rgba.release()
             gray.release()
         }
     }
+
+    /** Se quedan las [max] cartas más fiables (la mano admite 2, la mesa 5), ordenadas de izquierda a derecha. */
+    private fun limit(list: List<CardMatcher.Detection>, max: Int): List<CardMatcher.Detection> =
+        if (list.size <= max) list
+        else list.sortedByDescending { it.score }.take(max).sortedWith(compareBy({ it.x }, { it.y }))
 
     // ---------------------------------------------------------------- cierre
 
@@ -417,15 +457,15 @@ class ScreenCaptureService : Service() {
         }
         projection = null
         projectionCallback = null
-        runCatching { matcher?.close() }
-        matcher = null
+        matchers.values.forEach { runCatching { it.close() } }
+        matchers.clear()
     }
 
     override fun onDestroy() {
         overlay?.hide()
         overlay = null
-        roiOverlay?.hide()
-        roiOverlay = null
+        frames.values.forEach { it.hide() }
+        frames.clear()
         releaseAll()
         // Solo se vuelve a IDLE si había una sesión activa; así un error de arranque sigue visible en la interfaz.
         if (CaptureState.state.value.running) CaptureState.reset(CaptureState.Status.IDLE)
@@ -438,7 +478,8 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.example.carddetector.STOP"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
-        const val EXTRA_ROI = "roi"
+        const val EXTRA_ROI_HAND = "roi_hand"
+        const val EXTRA_ROI_TABLE = "roi_table"
 
         private const val CHANNEL_ID = "card_detector_capture_min"
         private const val NOTIFICATION_ID = 701
