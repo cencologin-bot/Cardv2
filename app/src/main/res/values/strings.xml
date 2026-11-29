@@ -2,10 +2,13 @@
 <resources>
     <string name="app_name">Card Detector</string>
     <string name="title_main">CARD DETECTOR</string>
-    <string name="intro">Ajusta la región (también puedes moverla sobre otras apps mientras la captura está activa) que contiene el rango y el palo de las cartas. La captura requiere tu autorización en Android.</string>
-    <string name="roi_label">Región: %1$d%%, %2$d%% – %3$d%%, %4$d%%</string>
+    <string name="intro">Coloca la región de la MANO (verde, hasta 2 cartas) y la de la MESA (azul, hasta 5 cartas) sobre el rango y el palo de las cartas. También puedes moverlas sobre otras apps mientras la captura está activa. La captura requiere tu autorización en Android.</string>
+    <string name="roi_label_hand">Mano: %1$d%%,%2$d%% – %3$d%%,%4$d%%</string>
+    <string name="roi_label_table">Mesa: %1$d%%,%2$d%% – %3$d%%,%4$d%%</string>
+    <string name="region_hand">Mano</string>
+    <string name="region_table">Mesa</string>
     <string name="selector_desc">Selector de región de captura</string>
-    <string name="selector_hint">Arrastra el interior para mover · arrastra una esquina para cambiar el tamaño</string>
+    <string name="selector_hint">Arrastra el interior de una región para moverla · arrastra una esquina para cambiar su tamaño</string>
 
     <string name="status_idle">Estado: detenido</string>
     <string name="status_running">Captura activa · análisis local continuo</string>
@@ -20,7 +23,7 @@
     <string name="results_title">Resultados</string>
     <string name="results_waiting">Esperando captura…</string>
     <string name="results_none">Sin coincidencias en la región</string>
-    <string name="results_summary">Cartas: %1$d · análisis %2$d ms</string>
+    <string name="results_summary">Mano: %1$d · Mesa: %2$d · análisis %3$d ms</string>
 
     <string name="footer">Biblioteca local: 52 cartas (rango + palo). El reconocimiento compara el rango y el palo por separado; encuadra las esquinas de las cartas dentro de la región y evita incluir más pantalla de la necesaria.</string>
 
@@ -31,6 +34,8 @@
     <string name="overlay_title">Card Detector</string>
     <string name="overlay_lock">Fijar región: deja pasar los toques a la app de debajo</string>
     <string name="overlay_unlock">Mover o redimensionar la región</string>
-    <string name="overlay_footer">● En vivo · %1$d cartas · %2$d ms</string>
+    <string name="overlay_footer">● En vivo · mano %1$d ms · mesa %2$d ms</string>
+    <string name="overlay_section">%1$s · %2$d/%3$d</string>
+    <string name="overlay_empty">—</string>
     <string name="status_overlay_needed">Concede "Mostrar sobre otras apps" para ver los resultados sobre otras aplicaciones</string>
 </resources>
