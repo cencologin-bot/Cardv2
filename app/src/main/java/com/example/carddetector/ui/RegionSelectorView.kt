@@ -6,14 +6,15 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.View
+import com.example.carddetector.detection.Region
 import com.example.carddetector.detection.Roi
 import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Selector táctil de región: arrastrar el interior mueve el rectángulo; arrastrar una esquina lo redimensiona.
- * Las coordenadas están normalizadas (0..1) respecto a la pantalla capturada. La vista conserva la proporción
- * de la pantalla del dispositivo para que el rectángulo se corresponda visualmente con la región real.
+ * Selector táctil de las dos regiones (MANO en verde, MESA en azul): arrastrar el interior de una región la mueve;
+ * arrastrar una esquina la redimensiona. La región tocada pasa al frente. Las coordenadas están normalizadas (0..1)
+ * respecto a la pantalla capturada y la vista conserva la proporción de la pantalla del dispositivo.
  */
 class RegionSelectorView(context: Context) : View(context) {
 
@@ -26,31 +27,31 @@ class RegionSelectorView(context: Context) : View(context) {
             requestLayout()
         }
 
-    /** Se invoca en cada cambio mientras se arrastra. */
-    var onRegionChanged: ((FloatArray) -> Unit)? = null
+    /** Se invoca en cada cambio mientras se arrastra (también al asignar una región por código). */
+    var onRegionChanged: ((Region, FloatArray) -> Unit)? = null
 
-    /** Se invoca al soltar el dedo (momento de persistir la región). */
-    var onRegionCommitted: ((FloatArray) -> Unit)? = null
+    /** Se invoca al soltar el dedo (momento de persistir y aplicar la región). */
+    var onRegionCommitted: ((Region, FloatArray) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val slop = 28f * density
     private val handleRadius = 9f * density
-    private var left = 0.12f
-    private var top = 0.18f
-    private var right = 0.88f
-    private var bottom = 0.82f
+
+    // [izquierda, arriba, derecha, abajo] por región, indexadas por ordinal.
+    private val rois = Array(Region.values().size) { Region.values()[it].defaultRoi }
+    private var order = Region.values().toList() // el último se dibuja encima y se prueba primero al tocar
+    private var active: Region? = null
     private var gesture = Gesture.NONE
     private var lastX = 0f
     private var lastY = 0f
 
-    fun region(): FloatArray = floatArrayOf(left, top, right, bottom)
+    fun roiOf(region: Region): FloatArray = rois[region.ordinal].copyOf()
 
-    fun setRegion(value: FloatArray?) {
-        val r = Roi.sanitize(value)
-        left = r[0]; top = r[1]; right = r[2]; bottom = r[3]
+    fun setRegion(region: Region, value: FloatArray?) {
+        rois[region.ordinal] = Roi.sanitize(value, region.defaultRoi)
         invalidate()
-        onRegionChanged?.invoke(region())
+        onRegionChanged?.invoke(region, roiOf(region))
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -83,39 +84,46 @@ class RegionSelectorView(context: Context) : View(context) {
             canvas.drawLine(0f, h * i / 3f, w, h * i / 3f, paint)
         }
 
-        val l = left * w
-        val t = top * h
-        val r = right * w
-        val b = bottom * h
-        paint.style = Paint.Style.FILL
-        paint.color = 0x5522C55E
-        canvas.drawRect(l, t, r, b, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2f * density
-        paint.color = 0xFF22C55E.toInt()
-        canvas.drawRect(l, t, r, b, paint)
+        for (region in order) { // la región activa queda al final = encima
+            val r = rois[region.ordinal]
+            val l = r[0] * w
+            val t = r[1] * h
+            val rr = r[2] * w
+            val b = r[3] * h
+            paint.style = Paint.Style.FILL
+            paint.color = (region.colorArgb and 0x00FFFFFF) or 0x44000000
+            canvas.drawRect(l, t, rr, b, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2f * density
+            paint.color = region.colorArgb
+            canvas.drawRect(l, t, rr, b, paint)
 
-        paint.style = Paint.Style.FILL
-        canvas.drawCircle(l, t, handleRadius, paint)
-        canvas.drawCircle(r, t, handleRadius, paint)
-        canvas.drawCircle(l, b, handleRadius, paint)
-        canvas.drawCircle(r, b, handleRadius, paint)
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(l, t, handleRadius, paint)
+            canvas.drawCircle(rr, t, handleRadius, paint)
+            canvas.drawCircle(l, b, handleRadius, paint)
+            canvas.drawCircle(rr, b, handleRadius, paint)
+
+            paint.textSize = 11f * density
+            paint.isFakeBoldText = true
+            canvas.drawText(if (region == Region.HAND) "MANO" else "MESA", l + 6f * density, t + 14f * density, paint)
+            paint.isFakeBoldText = false
+        }
     }
 
-    private fun hitTest(x: Float, y: Float): Gesture {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val l = left * w
-        val t = top * h
-        val r = right * w
-        val b = bottom * h
+    private fun hitTest(region: Region, x: Float, y: Float): Gesture {
+        val r = rois[region.ordinal]
+        val l = r[0] * width
+        val t = r[1] * height
+        val rr = r[2] * width
+        val b = r[3] * height
         fun near(cx: Float, cy: Float) = abs(x - cx) <= slop && abs(y - cy) <= slop
         return when {
-            near(r, b) -> Gesture.BOTTOM_RIGHT
+            near(rr, b) -> Gesture.BOTTOM_RIGHT
             near(l, t) -> Gesture.TOP_LEFT
-            near(r, t) -> Gesture.TOP_RIGHT
+            near(rr, t) -> Gesture.TOP_RIGHT
             near(l, b) -> Gesture.BOTTOM_LEFT
-            x in l..r && y in t..b -> Gesture.MOVE
+            x in l..rr && y in t..b -> Gesture.MOVE
             else -> Gesture.NONE
         }
     }
@@ -126,61 +134,76 @@ class RegionSelectorView(context: Context) : View(context) {
         val ny = event.y / max(height, 1)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                gesture = hitTest(event.x, event.y)
-                // Fuera del rectángulo se deja pasar el gesto para que la pantalla (ScrollView) pueda desplazarse.
-                if (gesture == Gesture.NONE) return false
+                gesture = Gesture.NONE
+                active = null
+                // Se prueba primero la región que está encima.
+                for (region in order.asReversed()) {
+                    val g = hitTest(region, event.x, event.y)
+                    if (g != Gesture.NONE) {
+                        gesture = g
+                        active = region
+                        break
+                    }
+                }
+                // Fuera de las regiones se deja pasar el gesto para que la pantalla (ScrollView) pueda desplazarse.
+                val picked = active ?: return false
+                order = order.filter { it != picked } + picked
+                invalidate()
                 parent?.requestDisallowInterceptTouchEvent(true)
                 lastX = nx
                 lastY = ny
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (gesture == Gesture.NONE) return false
+                val region = active ?: return false
+                val r = rois[region.ordinal]
                 val dx = nx - lastX
                 val dy = ny - lastY
                 val min = Roi.MIN_SIZE
                 when (gesture) {
                     Gesture.MOVE -> {
-                        val w = right - left
-                        val h = bottom - top
-                        left = (left + dx).coerceIn(0f, 1f - w)
-                        right = left + w
-                        top = (top + dy).coerceIn(0f, 1f - h)
-                        bottom = top + h
+                        val w = r[2] - r[0]
+                        val h = r[3] - r[1]
+                        r[0] = (r[0] + dx).coerceIn(0f, 1f - w)
+                        r[2] = r[0] + w
+                        r[1] = (r[1] + dy).coerceIn(0f, 1f - h)
+                        r[3] = r[1] + h
                     }
                     Gesture.TOP_LEFT -> {
-                        left = (left + dx).coerceIn(0f, right - min)
-                        top = (top + dy).coerceIn(0f, bottom - min)
+                        r[0] = (r[0] + dx).coerceIn(0f, r[2] - min)
+                        r[1] = (r[1] + dy).coerceIn(0f, r[3] - min)
                     }
                     Gesture.TOP_RIGHT -> {
-                        right = (right + dx).coerceIn(left + min, 1f)
-                        top = (top + dy).coerceIn(0f, bottom - min)
+                        r[2] = (r[2] + dx).coerceIn(r[0] + min, 1f)
+                        r[1] = (r[1] + dy).coerceIn(0f, r[3] - min)
                     }
                     Gesture.BOTTOM_LEFT -> {
-                        left = (left + dx).coerceIn(0f, right - min)
-                        bottom = (bottom + dy).coerceIn(top + min, 1f)
+                        r[0] = (r[0] + dx).coerceIn(0f, r[2] - min)
+                        r[3] = (r[3] + dy).coerceIn(r[1] + min, 1f)
                     }
                     Gesture.BOTTOM_RIGHT -> {
-                        right = (right + dx).coerceIn(left + min, 1f)
-                        bottom = (bottom + dy).coerceIn(top + min, 1f)
+                        r[2] = (r[2] + dx).coerceIn(r[0] + min, 1f)
+                        r[3] = (r[3] + dy).coerceIn(r[1] + min, 1f)
                     }
                     Gesture.NONE -> Unit
                 }
                 lastX = nx
                 lastY = ny
                 invalidate()
-                onRegionChanged?.invoke(region())
+                onRegionChanged?.invoke(region, roiOf(region))
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasActive = gesture != Gesture.NONE
+                val region = active
+                active = null
                 gesture = Gesture.NONE
                 parent?.requestDisallowInterceptTouchEvent(false)
-                if (wasActive) {
-                    onRegionCommitted?.invoke(region())
+                if (region != null) {
+                    onRegionCommitted?.invoke(region, roiOf(region))
                     if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
+                    return true
                 }
-                return wasActive
+                return false
             }
         }
         return super.onTouchEvent(event)
