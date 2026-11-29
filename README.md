@@ -1,4 +1,4 @@
-# Card Detector Android — 0.4.0
+# Card Detector Android — 0.5.0
 
 App Android nativa (Kotlin + OpenCV + MediaProjection) que reconoce **rango y palo** de cartas en una región de la
 pantalla que tú autorizas y eliges. Todo el procesamiento es local.
@@ -34,6 +34,16 @@ pantalla que tú autorizas y eliges. Todo el procesamiento es local.
 proporción real de la pantalla, 4 esquinas redimensionables, no bloquea el scroll, textos en `strings.xml`, icono.
 
 **Proyecto**: `versionName` coherente, CI con pruebas unitarias, `.gitignore`.
+
+## Capturador de mano y capturador de mesa (0.5.0)
+La app tiene ahora dos capturadores independientes, cada uno con su región, su marco de color sobre la pantalla y su
+propio seguimiento:
+- **MANO** (verde): hasta **2** cartas.
+- **MESA** (azul): hasta **5** cartas.
+Ambos se analizan en cada fotograma con el mismo reconocedor de rango + palo. Si una región detecta más cartas de las
+que admite, se conservan las más fiables (ordenadas de izquierda a derecha). El panel flotante muestra las dos secciones
+(`MANO · 2/2`, `MESA · 3/5`) con su región y el tiempo de análisis de cada una; 🔓/🔒 fija los dos marcos a la vez.
+La región de la mano conserva la que ya tenías guardada; la de la mesa empieza en la zona central de la pantalla.
 
 ## Respuesta en tiempo real (0.4.0)
 Antes cada fotograma repetía la búsqueda completa (≈340 ms en el equipo de pruebas). Ahora:
